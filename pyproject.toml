@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cnblog-tool-python"
+version = "0.1.0"
+description = "Python rewrite of dotnet-cnblogs-tool"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "stulzq" }]
+dependencies = ["Pillow>=9.4"]
+
+[project.optional-dependencies]
+gui = ["PyQt5>=5.15"]
+
+[project.scripts]
+cnblog-tool = "cnblog_tool.cli:main"
+cnblog-gui = "cnblog_tool.gui:main"
+
+[tool.setuptools.packages.find]
+include = ["cnblog_tool*"]
+exclude = ["upload*", "tests*", "live_verify_workspace*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

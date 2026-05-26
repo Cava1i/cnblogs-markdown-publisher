@@ -1,0 +1,8 @@
+{
+  "BlogUrl": "https://www.cnblogs.com/your-blog-id",
+  "MetaWeblogUrl": "https://rpc.cnblogs.com/metaweblog/your-blog-id",
+  "BlogId": "your-blog-id",
+  "Username": "your-username",
+  "AccessToken": "",
+  "ImageUploadWorkers": 4
+}

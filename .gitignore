@@ -1,0 +1,55 @@
+# Local credentials and per-user state
+config.json
+post-associations.json
+
+# Generated upload workspaces and live verification data
+upload/
+live_verify_workspace/
+live_verify_*.py
+
+# Python caches and test output
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.pyright/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build and package artifacts
+build/
+dist/
+*.egg-info/
+*.spec
+*.exe
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Common secret/key material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
