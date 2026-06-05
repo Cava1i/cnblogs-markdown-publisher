@@ -11,6 +11,9 @@ requires-python = ">=3.10"
 authors = [{ name = "Cava1i", email = "Cava1i@163.com" }]
 dependencies = ["Pillow>=9.4"]
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
 [project.scripts]
 cnblogs-markdown-publisher = "cnblog_tool.cli:main"
 

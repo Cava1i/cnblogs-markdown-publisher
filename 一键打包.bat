@@ -77,8 +77,13 @@ if not exist "%VENV_PYTHON%" (
 echo [INFO] Installing Python dependencies...
 "%VENV_PYTHON%" -m pip install --upgrade pip
 if errorlevel 1 goto fail
-"%VENV_PYTHON%" -m pip install -e .
-if errorlevel 1 goto fail
+if defined SKIP_TESTS (
+    "%VENV_PYTHON%" -m pip install -e .
+    if errorlevel 1 goto fail
+) else (
+    "%VENV_PYTHON%" -m pip install -e ".[dev]"
+    if errorlevel 1 goto fail
+)
 
 if not exist "%APP_DIR%node_modules\" (
     echo [INFO] Installing Node dependencies...
