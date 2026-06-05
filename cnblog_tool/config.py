@@ -243,7 +243,7 @@ def _protect_with_dpapi(value: bytes) -> bytes:
     output_blob = _DataBlob()
     if not crypt32.CryptProtectData(
         ctypes.byref(input_blob),
-        "cnblog-tool credentials",
+        "cnblogs-markdown-publisher credentials",
         None,
         None,
         None,

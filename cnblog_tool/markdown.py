@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -145,17 +145,34 @@ def process_markdown_file(
             replacements[source] = upload(image_path)
     else:
         with ThreadPoolExecutor(max_workers=worker_count) as executor:
-            futures = {
-                executor.submit(upload, image_path): source
-                for source, image_path in pending_uploads
-            }
-            try:
-                for future in as_completed(futures):
-                    replacements[futures[future]] = future.result()
-            except Exception:
-                for future in futures:
-                    future.cancel()
-                raise
+            next_upload_index = 0
+            futures = {}
+
+            def submit_next() -> None:
+                nonlocal next_upload_index
+                if next_upload_index >= len(pending_uploads):
+                    return
+                source, image_path = pending_uploads[next_upload_index]
+                next_upload_index += 1
+                futures[executor.submit(upload, image_path)] = source
+
+            for _ in range(worker_count):
+                submit_next()
+
+            while futures:
+                done, _pending = wait(futures, return_when=FIRST_COMPLETED)
+                completed_count = 0
+                for future in done:
+                    source = futures.pop(future)
+                    try:
+                        replacements[source] = future.result()
+                    except Exception:
+                        for pending_future in futures:
+                            pending_future.cancel()
+                        raise
+                    completed_count += 1
+                for _ in range(completed_count):
+                    submit_next()
 
     content = rewrite_image_sources(content, lambda source: replacements.get(source, source))
 

@@ -143,7 +143,7 @@ def _convert_webp_to_png(source: Path, destination: Path) -> None:
     try:
         from PIL import Image, UnidentifiedImageError
     except ImportError as exc:  # pragma: no cover - dependency is declared.
-        raise RuntimeError("WebP 转 PNG 需要 Pillow 依赖，请重新运行 setup_venv.bat。") from exc
+        raise RuntimeError("WebP 转 PNG 需要 Pillow 依赖，请重新安装项目依赖。") from exc
 
     try:
         with Image.open(source) as image:

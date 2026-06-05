@@ -39,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(Path(args.config) if args.config else None)
     except FileNotFoundError:
-        print_error("您还未设置配置，请先运行：python -m cnblog_tool set")
+        print_error("您还未设置配置，请先运行：cnblogs-markdown-publisher set")
         return 1
     except Exception as exc:
         print_error(f"配置加载失败：{exc}")
@@ -60,8 +60,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cnblog-tool",
-        description="Python 版博客园 Markdown 图片上传工具",
+        prog="cnblogs-markdown-publisher",
+        description="cnblogs-markdown-publisher",
     )
     add_config_argument(parser)
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -93,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     post_parser.add_argument("--post-id", type=int, default=-1, help="更新已有随笔/文章的 ID；不传则新建草稿")
     post_parser.add_argument("--post-type", default="blogpost", help="发布类型：blogpost/随笔 或 article/文章")
     post_parser.add_argument("--category-ids", help="分类 ID，多个用英文逗号分隔，例如：1,2")
-    post_parser.add_argument("--tags", help="标签名，多个用英文逗号分隔，例如：Python,PyQt")
+    post_parser.add_argument("--tags", help="标签名，多个用英文逗号分隔，例如：Python,Markdown")
     post_parser.add_argument("--token", help="临时使用的博客园访问令牌，不写入配置")
     publish_group = post_parser.add_mutually_exclusive_group()
     publish_group.add_argument("--publish", action="store_true", help="上传后直接发布")
@@ -181,7 +181,7 @@ def command_upload(args: argparse.Namespace, client: MetaWeblogClient) -> int:
 def command_post(args: argparse.Namespace, config: BlogConnectionInfo) -> int:
     token = (args.token or config.access_token).strip()
     if not token:
-        print_error("未设置博客园访问令牌，请先运行：python -m cnblog_tool set-token")
+        print_error("未设置博客园访问令牌，请先运行：cnblogs-markdown-publisher set-token")
         return 1
 
     file_path = Path(args.file)
@@ -228,9 +228,9 @@ def command_post(args: argparse.Namespace, config: BlogConnectionInfo) -> int:
 
 
 def print_title() -> None:
-    print("dotNet Cnblogs Tool - Python Version")
-    print("原作者：晓晨Master")
-    print("问题反馈：https://github.com/stulzq/dotnet-cnblogs-tool/issues")
+    print("cnblogs-markdown-publisher")
+    print("GitHub: https://github.com/Cava1i/cnblogs-markdown-publisher")
+    print("Thanks: https://github.com/stulzq/dotnet-cnblogs-tool")
     print()
 
 

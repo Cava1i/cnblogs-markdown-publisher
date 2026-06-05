@@ -1,6 +1,7 @@
 import base64
 import json
 import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -35,6 +36,7 @@ from cnblog_tool.post import (
     is_unsupported_image_upload_error,
     normalize_post_type,
     parse_tag_names,
+    PostTag,
     post_type_label,
 )
 from cnblog_tool.tea import decrypt, encrypt
@@ -160,6 +162,37 @@ def test_process_markdown_file_can_upload_images_concurrently(tmp_path):
     assert "https://cdn.example/a.png" in output
     assert "https://cdn.example/b.png" in output
     assert "https://cdn.example/c.png" in output
+
+
+def test_process_markdown_file_stops_scheduling_after_concurrent_upload_failure(tmp_path):
+    markdown = tmp_path / "post.md"
+    image_dir = tmp_path / "images"
+    image_dir.mkdir()
+    for name in ("a.png", "b.png", "c.png"):
+        (image_dir / name).write_bytes(name.encode("utf-8"))
+    markdown.write_text(
+        "![a](images/a.png)\n![b](images/b.png)\n![c](images/c.png)\n",
+        encoding="utf-8",
+    )
+    started: list[str] = []
+    lock = threading.Lock()
+    failure_started = threading.Event()
+
+    def fake_upload(path: Path) -> str:
+        with lock:
+            started.append(path.name)
+        if path.name == "c.png":
+            failure_started.set()
+            raise RuntimeError("upload failed")
+        failure_started.wait(timeout=1)
+        time.sleep(0.05)
+        return f"https://cdn.example/{path.name}"
+
+    with pytest.raises(RuntimeError, match="upload failed"):
+        process_markdown_file(markdown, fake_upload, max_workers=2)
+
+    assert "c.png" in started
+    assert "a.png" not in started
 
 
 def test_prepare_upload_bundle_copies_images_and_rewrites_markdown(tmp_path):
@@ -494,9 +527,9 @@ def test_build_post_payload_includes_selected_tag_names(tmp_path):
     markdown = tmp_path / "hello.md"
     markdown.write_text("# Hello", encoding="utf-8")
 
-    payload = build_post_payload(markdown, tag_names=["Python", "PyQt"])
+    payload = build_post_payload(markdown, tag_names=["Python", "Markdown"])
 
-    assert payload["tags"] == ["Python", "PyQt"]
+    assert payload["tags"] == ["Python", "Markdown"]
 
 
 def test_build_post_payload_applies_advanced_post_settings(tmp_path):
@@ -636,6 +669,40 @@ def test_post_client_lists_articles_with_type_query():
     ]
 
 
+def test_cnblogs_api_openers_are_serialized_to_avoid_windows_ssl_crash():
+    active_calls = 0
+    max_active_calls = 0
+    lock = threading.Lock()
+
+    class FakeResponse:
+        def read(self) -> bytes:
+            return b'{"postList": [], "postsCount": 0}'
+
+    def fake_open(request, timeout):
+        nonlocal active_calls, max_active_calls
+        with lock:
+            active_calls += 1
+            max_active_calls = max(max_active_calls, active_calls)
+        try:
+            time.sleep(0.02)
+            return FakeResponse()
+        finally:
+            with lock:
+                active_calls -= 1
+
+    clients = [
+        CnblogsPostClient("a" * 64, opener=fake_open),
+        CnblogsPostClient("a" * 64, opener=fake_open),
+    ]
+    threads = [threading.Thread(target=client.list_posts) for client in clients]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert max_active_calls == 1
+
+
 def test_category_client_fetches_and_flattens_blog_categories():
     captured = {}
 
@@ -644,7 +711,7 @@ def test_category_client_fetches_and_flattens_blog_categories():
             return (
                 b'{"categories": ['
                 b'{"categoryId": 10, "title": "Python", "children": ['
-                b'{"categoryId": 11, "title": "PyQt"}'
+                b'{"categoryId": 11, "title": "Markdown"}'
                 b"]},"
                 b'{"categoryId": 20, "title": "Security"}'
                 b"]}"
@@ -670,7 +737,7 @@ def test_category_client_fetches_and_flattens_blog_categories():
     assert captured["headers"]["Authorization-type"] == "pat"
     assert [(item.category_id, item.title, item.display_name) for item in categories] == [
         (10, "Python", "Python"),
-        (11, "PyQt", "Python / PyQt"),
+        (11, "Markdown", "Python / Markdown"),
         (20, "Security", "Security"),
     ]
 
@@ -759,7 +826,7 @@ def test_tag_client_fetches_and_flattens_tags():
 
     class FakeResponse:
         def read(self) -> bytes:
-            return b'{"tags": [{"id": 1, "name": "Python"}, {"tagId": 2, "tagName": "PyQt"}]}'
+            return b'{"tags": [{"id": 1, "name": "Python"}, {"tagId": 2, "tagName": "Markdown"}]}'
 
     def fake_open(request, timeout):
         captured["url"] = request.full_url
@@ -776,24 +843,24 @@ def test_tag_client_fetches_and_flattens_tags():
     assert captured["method"] == "GET"
     assert captured["headers"]["Authorization"] == f"Bearer {'d' * 64}"
     assert captured["headers"]["Authorization-type"] == "pat"
-    assert [(tag.tag_id, tag.name) for tag in tags] == [(1, "Python"), (2, "PyQt")]
+    assert [(tag.tag_id, tag.name) for tag in tags] == [(1, "Python"), (2, "Markdown")]
 
 
 def test_flatten_tags_accepts_plain_list_payload():
     tags = flatten_tags(
         [
             {"id": 1, "name": "Python"},
-            {"tagId": 2, "tagName": "PyQt"},
+            {"tagId": 2, "tagName": "Markdown"},
             {"name": "NoId"},
         ]
     )
 
-    assert [(tag.tag_id, tag.name) for tag in tags] == [(1, "Python"), (2, "PyQt")]
+    assert [(tag.tag_id, tag.name) for tag in tags] == [(1, "Python"), (2, "Markdown")]
 
 
 def test_parse_tag_names_deduplicates_and_validates_length():
     assert parse_tag_names(None) is None
-    assert parse_tag_names(" Python,PyQt,python ") == ["Python", "PyQt"]
+    assert parse_tag_names(" Python,Markdown,python ") == ["Python", "Markdown"]
 
     try:
         parse_tag_names("x" * 51)
@@ -1005,3 +1072,103 @@ def test_post_association_store_keeps_blogpost_and_article_ids_separate(tmp_path
     assert blogpost.post_type == POST_TYPE_BLOG_POST
     assert article.post_id == 456
     assert article.post_type == POST_TYPE_ARTICLE
+
+
+def test_electron_bridge_result_url_prefers_response_url_and_falls_back():
+    from cnblog_tool.electron_bridge import _build_post_result_url
+
+    config = BlogConnectionInfo.from_credentials(
+        "example-blog",
+        "example-user",
+        "access-token",
+    )
+
+    assert (
+        _build_post_result_url(config, 42, {"url": "https://www.cnblogs.com/example-blog/p/custom.html"})
+        == "https://www.cnblogs.com/example-blog/p/custom.html"
+    )
+    assert _build_post_result_url(config, 42, {}) == "https://www.cnblogs.com/example-blog/p/42.html"
+
+
+def test_electron_bridge_blocks_bundle_mutation_while_publish_is_active(tmp_path):
+    import cnblog_tool.electron_bridge as bridge
+    from cnblog_tool.bundle import UploadBundle
+
+    bundle_id = "bundle-active"
+    job_id = "job-active"
+    bundle = UploadBundle(
+        source_path=tmp_path / "post.md",
+        bundle_dir=tmp_path / "upload" / "post",
+        markdown_path=tmp_path / "upload" / "post" / "post-upload.md",
+        assets_dir=tmp_path / "upload" / "post" / "assets",
+    )
+    bridge._BUNDLES[bundle_id] = bundle
+    with bridge._JOBS_LOCK:
+        bridge._JOBS[job_id] = threading.Event()
+        bridge._JOB_BUNDLES[job_id] = bundle_id
+
+    try:
+        with pytest.raises(bridge.BridgeFailure, match="Publish is running"):
+            bridge._ensure_bundle_not_publishing(bundle_id)
+        with pytest.raises(bridge.BridgeFailure, match="Publish is running"):
+            bridge._ensure_no_active_bundle_dir(bundle.bundle_dir)
+    finally:
+        bridge._BUNDLES.pop(bundle_id, None)
+        with bridge._JOBS_LOCK:
+            bridge._JOBS.pop(job_id, None)
+            bridge._JOB_BUNDLES.pop(job_id, None)
+
+
+def test_electron_bridge_emits_failed_asset_status_when_image_upload_fails(monkeypatch, tmp_path):
+    import cnblog_tool.electron_bridge as bridge
+
+    source_dir = tmp_path / "source"
+    image_dir = source_dir / "images"
+    source_dir.mkdir()
+    image_dir.mkdir()
+    (image_dir / "bad.png").write_bytes(b"not-image")
+    markdown = source_dir / "post.md"
+    markdown.write_text("![bad](images/bad.png)\n", encoding="utf-8")
+    bundle = prepare_upload_bundle(markdown, tmp_path / "upload")
+    bundle_id = "bundle-failed-image"
+    bridge._BUNDLES[bundle_id] = bundle
+
+    class BadImageClient:
+        def __init__(self, _token: str) -> None:
+            pass
+
+        def new_media_object(self, _path: Path) -> str:
+            raise RuntimeError('HTTP 400: {"detail":"只能上传图片文件"}')
+
+    events = []
+    config = BlogConnectionInfo(
+        blog_url="",
+        metaweblog_url="",
+        blog_id="",
+        username="",
+        password="access-token",
+        api_token="access-token",
+    )
+    monkeypatch.setattr(bridge, "_load_config_with_token", lambda: config)
+    monkeypatch.setattr(bridge, "CnblogsImageClient", BadImageClient)
+    monkeypatch.setattr(bridge, "_emit_event", lambda event, job_id, payload: events.append((event, job_id, payload)))
+
+    try:
+        bridge._run_publish_job(
+            "job-failed-image",
+            {
+                "bundleId": bundle_id,
+                "postType": "blogpost",
+                "title": "Post",
+                "publish": False,
+                "imageWorkers": 1,
+            },
+            threading.Event(),
+        )
+    finally:
+        bridge._BUNDLES.pop(bundle_id, None)
+
+    asset_events = [payload for event, _job_id, payload in events if event == "publish.assetStatus"]
+    assert any(payload["status"] == "uploading" for payload in asset_events)
+    assert any(payload["status"] == "failed" for payload in asset_events)
+    assert any(event == "publish.failed" for event, _job_id, _payload in events)

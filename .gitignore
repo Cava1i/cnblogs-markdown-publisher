@@ -26,9 +26,16 @@ env/
 # Build and package artifacts
 build/
 dist/
+dist-electron/
+dist-renderer/
+release/
 *.egg-info/
 *.spec
 *.exe
+
+# Electron / web frontend dependencies
+node_modules/
+.electron-user-data/
 
 # Logs and temporary files
 *.log

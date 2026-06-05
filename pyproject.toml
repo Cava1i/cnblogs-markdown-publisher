@@ -3,20 +3,16 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cnblog-tool-python"
+name = "cnblogs-markdown-publisher"
 version = "0.1.0"
-description = "Python rewrite of dotnet-cnblogs-tool"
+description = "Markdown publisher for cnblogs with CLI and Electron bridge"
 readme = "README.md"
 requires-python = ">=3.10"
-authors = [{ name = "stulzq" }]
+authors = [{ name = "Cava1i", email = "Cava1i@163.com" }]
 dependencies = ["Pillow>=9.4"]
 
-[project.optional-dependencies]
-gui = ["PyQt5>=5.15"]
-
 [project.scripts]
-cnblog-tool = "cnblog_tool.cli:main"
-cnblog-gui = "cnblog_tool.gui:main"
+cnblogs-markdown-publisher = "cnblog_tool.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["cnblog_tool*"]

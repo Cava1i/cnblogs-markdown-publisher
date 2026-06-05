@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,9 +48,25 @@ POST_SETTING_FIELDS = {
     "siteCategoryId",
 }
 
-
 class CnblogsApiError(RuntimeError):
     """Raised when the cnblogs backend API rejects a request."""
+
+
+_URLLIB_OPEN_LOCK = threading.Lock()
+
+
+def _open_url(opener: Callable[..., Any], request: urllib.request.Request, timeout: int) -> str:
+    # Windows certificate-store and SSL reads can raise fatal COM exceptions
+    # when several urllib HTTPS requests run at the same time from QThreads.
+    with _URLLIB_OPEN_LOCK:
+        try:
+            response = opener(request, timeout=timeout)
+            return response.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise CnblogsApiError(f"HTTP {exc.code}: {body}") from exc
+        except urllib.error.URLError as exc:
+            raise CnblogsApiError(str(exc.reason)) from exc
 
 
 IMAGE_UPLOAD_QUOTA_PHRASES = (
@@ -209,14 +226,7 @@ class CnblogsPostClient:
         if data is not None:
             request.add_header("Content-Type", "application/json")
 
-        try:
-            response = self.opener(request, timeout=self.timeout)
-            body = response.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise CnblogsApiError(f"HTTP {exc.code}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise CnblogsApiError(str(exc.reason)) from exc
+        body = _open_url(self.opener, request, self.timeout)
 
         if not body:
             return {}
@@ -266,14 +276,7 @@ class CnblogsCategoryClient:
         if data is not None:
             request.add_header("Content-Type", "application/json")
 
-        try:
-            response = self.opener(request, timeout=self.timeout)
-            body = response.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise CnblogsApiError(f"HTTP {exc.code}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise CnblogsApiError(str(exc.reason)) from exc
+        body = _open_url(self.opener, request, self.timeout)
 
         if not body:
             return {}
@@ -306,7 +309,7 @@ class CnblogsImageClient:
         if not file_path.is_file():
             raise ValueError(f"不是文件：{file_path}")
 
-        boundary = f"----cnblog-tool-{uuid.uuid4().hex}"
+        boundary = f"----cnblogs-markdown-publisher-{uuid.uuid4().hex}"
         mime_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
         filename = _safe_multipart_filename(file_path.name)
         data = b"".join(
@@ -333,14 +336,7 @@ class CnblogsImageClient:
             request.add_header("Authorization-Type", "pat")
         request.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
 
-        try:
-            response = self.opener(request, timeout=self.timeout)
-            body = response.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise CnblogsApiError(f"HTTP {exc.code}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise CnblogsApiError(str(exc.reason)) from exc
+        body = _open_url(self.opener, request, self.timeout)
 
         return _extract_image_url(body)
 
@@ -384,14 +380,7 @@ class CnblogsTagClient:
         if data is not None:
             request.add_header("Content-Type", "application/json")
 
-        try:
-            response = self.opener(request, timeout=self.timeout)
-            body = response.read().decode("utf-8")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise CnblogsApiError(f"HTTP {exc.code}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise CnblogsApiError(str(exc.reason)) from exc
+        body = _open_url(self.opener, request, self.timeout)
 
         if not body:
             return {}
