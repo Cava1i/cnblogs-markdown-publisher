@@ -9,6 +9,7 @@ from urllib.parse import unquote, urlparse
 
 
 INLINE_IMAGE_PATTERN = re.compile(r"!\[(?P<alt>[^\]]*)\]\((?P<body>[^)]*)\)")
+OBSIDIAN_EMBED_PATTERN = re.compile(r"!\[\[(?P<target>[^\]]+)\]\]")
 HTML_IMAGE_PATTERN = re.compile(
     r"(<img\b[^>]*?\bsrc\s*=\s*['\"])(?P<target>[^'\"]+)(['\"][^>]*>)",
     re.IGNORECASE,
@@ -35,6 +36,9 @@ def extract_image_sources(content: str) -> list[str]:
     for match in INLINE_IMAGE_PATTERN.finditer(content):
         source, _ = split_inline_body(match.group("body"))
         references.append((match.start(), source))
+    for match in OBSIDIAN_EMBED_PATTERN.finditer(content):
+        source, _ = split_obsidian_embed_target(match.group("target"))
+        references.append((match.start(), source))
     for match in HTML_IMAGE_PATTERN.finditer(content):
         references.append((match.start(), match.group("target")))
 
@@ -54,6 +58,11 @@ def rewrite_image_sources(content: str, replace_source: Callable[[str], str]) ->
         source, title = split_inline_body(match.group("body"))
         return f"![{match.group('alt')}]({replace_source(source)}{title})"
 
+    def replace_obsidian(match: re.Match[str]) -> str:
+        source, alt = split_obsidian_embed_target(match.group("target"))
+        replacement = replace_source(source)
+        return f"![{alt}]({replacement})"
+
     def replace_html(match: re.Match[str]) -> str:
         return f"{match.group(1)}{replace_source(match.group('target'))}{match.group(3)}"
 
@@ -68,6 +77,7 @@ def rewrite_image_sources(content: str, replace_source: Callable[[str], str]) ->
         return f"{match.group('prefix')}{replacement}{match.group('suffix')}"
 
     converted = INLINE_IMAGE_PATTERN.sub(replace_inline, content)
+    converted = OBSIDIAN_EMBED_PATTERN.sub(replace_obsidian, converted)
     converted = HTML_IMAGE_PATTERN.sub(replace_html, converted)
     return REFERENCE_DEFINITION_PATTERN.sub(replace_definition, converted)
 
@@ -88,6 +98,10 @@ def remove_image_sources(content: str, sources: set[str]) -> str:
         source, _ = split_inline_body(match.group("body"))
         return "" if should_remove(source) else match.group(0)
 
+    def replace_obsidian(match: re.Match[str]) -> str:
+        source, _ = split_obsidian_embed_target(match.group("target"))
+        return "" if should_remove(source) else match.group(0)
+
     def replace_html(match: re.Match[str]) -> str:
         return "" if should_remove(match.group("target")) else match.group(0)
 
@@ -103,6 +117,7 @@ def remove_image_sources(content: str, sources: set[str]) -> str:
         return match.group(0)
 
     converted = INLINE_IMAGE_PATTERN.sub(replace_inline, content)
+    converted = OBSIDIAN_EMBED_PATTERN.sub(replace_obsidian, converted)
     converted = HTML_IMAGE_PATTERN.sub(replace_html, converted)
     converted = REFERENCE_IMAGE_PATTERN.sub(replace_reference_image, converted)
     return REFERENCE_DEFINITION_PATTERN.sub(replace_reference_definition, converted)
@@ -201,6 +216,14 @@ def split_inline_body(body: str) -> tuple[str, str]:
     return body, ""
 
 
+def split_obsidian_embed_target(target: str) -> tuple[str, str]:
+    source, _, display = target.strip().partition("|")
+    source = source.strip()
+    display = display.strip()
+    alt = display or re.split(r"[\\/]", source)[-1]
+    return source, alt
+
+
 def should_skip_image_source(source: str) -> bool:
     parsed = urlparse(source)
     return parsed.scheme.lower() in {"http", "https", "data"} or source.startswith("#")
@@ -212,7 +235,14 @@ def resolve_image_path(base_dir: Path, source: str) -> Path:
     image_path = Path(raw_path)
     if image_path.is_absolute():
         return image_path
-    return (base_dir / image_path).resolve()
+    candidates = [(base_dir / image_path).resolve()]
+    if image_path.parent == Path("."):
+        candidates.append((base_dir / "附件" / image_path.name).resolve())
+        candidates.append((base_dir / "attachments" / image_path.name).resolve())
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
 
 
 def detect_text_encoding(file_path: Path) -> str:

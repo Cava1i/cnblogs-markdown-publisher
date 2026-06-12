@@ -305,7 +305,6 @@ def _run_publish_job(job_id: str, params: dict[str, Any], cancel_event: threadin
         config = _load_config_with_token()
 
         total_images = len(bundle.copied_images)
-        image_client = CnblogsImageClient(config.access_token)
         metaweblog_fallback = MetaWeblogClient(config) if config.has_metaweblog_credentials else None
         manifest = UploadManifest.load(bundle.bundle_dir)
         cached_image_urls: dict[Path, str] = {}
@@ -319,9 +318,10 @@ def _run_publish_job(job_id: str, params: dict[str, Any], cancel_event: threadin
                 cached_image_urls[image_path] = cached_url
 
         upload_needed = max(total_images - len(cached_image_urls), 0)
+        active_workers = min(image_workers, upload_needed or total_images or 1)
         _emit_log(
             job_id,
-            f"Image upload plan: reuse {len(cached_image_urls)}, upload {upload_needed}.",
+            f"Image upload plan: reuse {len(cached_image_urls)}, upload {upload_needed}, workers {active_workers}.",
         )
 
         progress_lock = threading.Lock()
@@ -359,6 +359,8 @@ def _run_publish_job(job_id: str, params: dict[str, Any], cancel_event: threadin
                 return cached_url
 
             emit_asset(resolved_path, "uploading")
+            _emit_log(job_id, f"Starting image upload: {path.name}")
+            image_client = CnblogsImageClient(config.access_token)
             try:
                 url = _upload_with_retry_quiet(
                     resolved_path,
@@ -393,9 +395,6 @@ def _run_publish_job(job_id: str, params: dict[str, Any], cancel_event: threadin
             emit_asset(resolved_path, "uploaded", url)
             _emit_log(job_id, f"Uploaded image {done}/{total_images}: {path.name}")
             return url
-
-        if total_images > 1 and image_workers > 1:
-            _emit_log(job_id, f"Image upload worker limit: {min(image_workers, total_images)}.")
 
         _emit_progress(job_id, 10, "Preparing markdown")
         processed = process_markdown_file(bundle.markdown_path, upload_image, max_workers=image_workers)

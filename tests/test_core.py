@@ -61,9 +61,11 @@ def test_extract_image_sources_matches_markdown_images_only():
 ![remote](https://example.com/b.png)
 [plain link](images/not-image.png)
 ![encoded](images/my%20photo.jpg)
+![[WEB入门——信息搜集-13.png]]
 """
 
     assert extract_image_sources(content) == [
+        "WEB入门——信息搜集-13.png",
         "images/my%20photo.jpg",
         "https://example.com/b.png",
         "images/a.png",
@@ -233,6 +235,42 @@ def test_prepare_upload_bundle_copies_images_and_rewrites_markdown(tmp_path):
     }
     assert result.skipped_images == ["https://example.com/b.png"]
     assert result.missing_images == ["images/missing.png"]
+
+
+def test_prepare_upload_bundle_copies_obsidian_embed_from_attachments_dir(tmp_path):
+    source_dir = tmp_path / "ctfshow"
+    attachment_dir = source_dir / "附件"
+    source_dir.mkdir()
+    attachment_dir.mkdir()
+    (attachment_dir / "WEB入门——信息搜集-13.png").write_bytes(b"obsidian-png")
+    markdown = source_dir / "post.md"
+    markdown.write_text("before\n![[WEB入门——信息搜集-13.png]]\nafter\n", encoding="utf-8")
+
+    result = prepare_upload_bundle(markdown, tmp_path / "upload")
+
+    assert (result.assets_dir / "WEB入门——信息搜集-13.png").read_bytes() == b"obsidian-png"
+    output = result.markdown_path.read_text(encoding="utf-8")
+    assert "![WEB入门——信息搜集-13.png](assets/WEB%E5%85%A5%E9%97%A8%E2%80%94%E2%80%94%E4%BF%A1%E6%81%AF%E6%90%9C%E9%9B%86-13.png)" in output
+    assert result.copied_images == {
+        "WEB入门——信息搜集-13.png": "assets/WEB%E5%85%A5%E9%97%A8%E2%80%94%E2%80%94%E4%BF%A1%E6%81%AF%E6%90%9C%E9%9B%86-13.png",
+    }
+    assert result.missing_images == []
+
+
+def test_prepare_upload_bundle_supports_obsidian_embed_alias(tmp_path):
+    source_dir = tmp_path / "ctfshow"
+    attachment_dir = source_dir / "附件"
+    source_dir.mkdir()
+    attachment_dir.mkdir()
+    (attachment_dir / "diagram.png").write_bytes(b"diagram")
+    markdown = source_dir / "post.md"
+    markdown.write_text("![[diagram.png|信息搜集流程图]]\n", encoding="utf-8")
+
+    result = prepare_upload_bundle(markdown, tmp_path / "upload")
+
+    output = result.markdown_path.read_text(encoding="utf-8")
+    assert "![信息搜集流程图](assets/diagram.png)" in output
+    assert result.copied_images == {"diagram.png": "assets/diagram.png"}
 
 
 def test_prepare_upload_bundle_converts_webp_to_png_and_rewrites_markdown(tmp_path):
@@ -1172,3 +1210,83 @@ def test_electron_bridge_emits_failed_asset_status_when_image_upload_fails(monke
     assert any(payload["status"] == "uploading" for payload in asset_events)
     assert any(payload["status"] == "failed" for payload in asset_events)
     assert any(event == "publish.failed" for event, _job_id, _payload in events)
+
+
+def test_electron_bridge_uploads_images_concurrently(monkeypatch, tmp_path):
+    import cnblog_tool.electron_bridge as bridge
+
+    source_dir = tmp_path / "source"
+    image_dir = source_dir / "images"
+    source_dir.mkdir()
+    image_dir.mkdir()
+    for name in ("a.png", "b.png", "c.png"):
+        (image_dir / name).write_bytes(name.encode("utf-8"))
+    markdown = source_dir / "post.md"
+    markdown.write_text(
+        "![a](images/a.png)\n![b](images/b.png)\n![c](images/c.png)\n",
+        encoding="utf-8",
+    )
+    bundle = prepare_upload_bundle(markdown, tmp_path / "upload")
+    bundle_id = "bundle-concurrent-images"
+    bridge._BUNDLES[bundle_id] = bundle
+
+    barrier = threading.Barrier(3)
+    lock = threading.Lock()
+    active = 0
+    max_active = 0
+
+    class SlowImageClient:
+        def __init__(self, _token: str) -> None:
+            pass
+
+        def new_media_object(self, path: Path) -> str:
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+            try:
+                barrier.wait(timeout=2)
+                return f"https://cdn.example/{path.name}"
+            finally:
+                with lock:
+                    active -= 1
+
+    class GoodPostClient:
+        def __init__(self, _token: str) -> None:
+            pass
+
+        def update(self, payload: dict[str, object]) -> dict[str, object]:
+            return {"id": payload.get("id", 42), "title": payload.get("title", "Post")}
+
+    config = BlogConnectionInfo(
+        blog_url="https://www.cnblogs.com/example",
+        metaweblog_url="",
+        blog_id="",
+        username="",
+        password="access-token",
+        api_token="access-token",
+    )
+    events = []
+    monkeypatch.setattr(bridge, "_load_config_with_token", lambda: config)
+    monkeypatch.setattr(bridge, "CnblogsImageClient", SlowImageClient)
+    monkeypatch.setattr(bridge, "CnblogsPostClient", GoodPostClient)
+    monkeypatch.setattr(bridge.PostAssociationStore, "load", classmethod(lambda cls: PostAssociationStore(tmp_path / "post-associations.json")))
+    monkeypatch.setattr(bridge, "_emit_event", lambda event, job_id, payload: events.append((event, job_id, payload)))
+
+    try:
+        bridge._run_publish_job(
+            "job-concurrent-images",
+            {
+                "bundleId": bundle_id,
+                "postType": "blogpost",
+                "title": "Post",
+                "publish": False,
+                "imageWorkers": 3,
+            },
+            threading.Event(),
+        )
+    finally:
+        bridge._BUNDLES.pop(bundle_id, None)
+
+    assert max_active == 3
+    assert any(event == "publish.succeeded" for event, _job_id, _payload in events)

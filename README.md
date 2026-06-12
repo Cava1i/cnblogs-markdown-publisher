@@ -73,7 +73,7 @@ npm run dev
 
 首次打开桌面界面时，在“设置”里填写博客 ID、用户名、博客园访问令牌后保存即可。这个令牌会同时用于图片上传兜底和随笔/文章发布。
 
-![image-20260605120522512](D:\Tools\cnblogs-markdown-publisher\assets\image-20260605120522512.png)
+![image-20260605120522512](docs\image-20260605120522512.png)
 
 ## CLI 速查
 

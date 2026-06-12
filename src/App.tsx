@@ -43,6 +43,8 @@ type PublishConfirmation = {
   reason: "title-mismatch" | "unknown-id";
 };
 
+const POSTS_PER_PAGE = 10;
+
 const emptyConfig: PublicConfig = {
   blogId: "",
   username: "",
@@ -93,6 +95,7 @@ export function App() {
   const [metadataTab, setMetadataTab] = useState<MetadataTab>("tags");
   const [posts, setPosts] = useState<PostSummary[]>([]);
   const [postQuery, setPostQuery] = useState("");
+  const [postPage, setPostPage] = useState(1);
   const [tags, setTags] = useState<PostTag[]>([]);
   const [tagQuery, setTagQuery] = useState("");
   const [categories, setCategories] = useState<PostCategory[]>([]);
@@ -138,6 +141,10 @@ export function App() {
     void preparePath(bundle.sourcePath, postType);
   }, [postType]);
 
+  useEffect(() => {
+    setPostPage(1);
+  }, [deferredPostQuery, postType]);
+
   const allAssets = useMemo(
     () => [...(bundle?.copiedImages ?? []), ...(bundle?.skippedImages ?? []), ...(bundle?.missingImages ?? [])],
     [bundle]
@@ -150,6 +157,13 @@ export function App() {
     }
     return posts.filter((post) => post.title.toLowerCase().includes(query) || String(post.postId).includes(query));
   }, [deferredPostQuery, posts]);
+  const postPageCount = Math.max(1, Math.ceil(filteredPosts.length / POSTS_PER_PAGE));
+  const currentPostPage = Math.min(postPage, postPageCount);
+  const pagedPosts = filteredPosts.slice((currentPostPage - 1) * POSTS_PER_PAGE, currentPostPage * POSTS_PER_PAGE);
+
+  useEffect(() => {
+    setPostPage((page) => Math.min(page, postPageCount));
+  }, [postPageCount]);
 
   const filteredTags = useMemo(() => {
     const query = deferredTagQuery.trim().toLowerCase();
@@ -818,10 +832,10 @@ export function App() {
             <div className="table-head">
               <span>ID</span><span>标题</span><span>状态</span><span />
             </div>
-            {filteredPosts.length ? filteredPosts.map((post) => (
+            {filteredPosts.length ? pagedPosts.map((post) => (
               <div className={`table-row ${postId === String(post.postId) ? "selected" : ""}`} key={post.postId}>
                 <span>{post.postId}</span>
-                <strong>{post.title}</strong>
+                <strong className="post-title-cell" title={post.title}>{post.title}</strong>
                 <span>{post.statusText}</span>
                 <button onClick={() => selectRemotePost(post)}>选择</button>
               </div>
@@ -834,6 +848,21 @@ export function App() {
               />
             )}
           </div>
+          {filteredPosts.length > POSTS_PER_PAGE && (
+            <div className="pagination-row" aria-label="更新目标分页">
+              <span>
+                第 {currentPostPage} / {postPageCount} 页 · {filteredPosts.length} 条
+              </span>
+              <div>
+                <button className="secondary compact-button" disabled={currentPostPage <= 1} onClick={() => setPostPage((page) => Math.max(1, page - 1))}>
+                  上一页
+                </button>
+                <button className="secondary compact-button" disabled={currentPostPage >= postPageCount} onClick={() => setPostPage((page) => Math.min(postPageCount, page + 1))}>
+                  下一页
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         <aside className="side-column">
